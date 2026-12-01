@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hollowtide — a voxel isle on a climbing sea</title>
+<style>
+  :root {
+    --ink: #080910;
+    --parchment: #f3e8d2;
+    --dim: #b8b0a0;
+    --amber: #ffb44d;
+    --amber-soft: rgba(255, 180, 77, 0.35);
+    --teal: #5ef0e0;
+    --red: #ff6a5c;
+    --panel: rgba(9, 11, 22, 0.74);
+    --line: rgba(255, 226, 180, 0.16);
+    --mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #070810; color: var(--parchment); }
+  body { font-family: var(--mono); -webkit-font-smoothing: antialiased; }
+  body.in-play { cursor: none; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+
+  #danger { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.4s linear;
+    background: radial-gradient(ellipse at 50% 120%, rgba(255, 90, 70, 0.55), rgba(255, 90, 70, 0.06) 55%, transparent 72%); }
+
+  .panel { background: linear-gradient(180deg, rgba(11, 13, 26, 0.82), rgba(11, 13, 26, 0.62));
+    border: 1px solid var(--line); border-radius: 2px;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 10px 30px rgba(0, 0, 0, 0.35); }
+
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #hud.hidden { display: none; }
+  .hud-top { position: absolute; top: 22px; left: 24px; right: 24px; display: flex; justify-content: space-between; gap: 16px; }
+  .stat { padding: 12px 16px 11px; min-width: 232px; }
+  .stat.right { text-align: right; }
+  .eyebrow { font-size: 10px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--teal); opacity: 0.85; }
+  .stat-sub { margin-top: 7px; font-size: 11px; letter-spacing: 0.04em; color: var(--dim); }
+  .pips { display: flex; gap: 9px; margin-top: 10px; }
+  .pip { width: 13px; height: 13px; transform: rotate(45deg); border: 1px solid rgba(255, 226, 180, 0.32);
+    background: rgba(255, 226, 180, 0.04); transition: all 0.25s ease; }
+  .pip.lit { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 12px rgba(255, 180, 77, 0.55); }
+  .meter { margin-top: 12px; width: 220px; height: 6px; margin-left: auto;
+    background: rgba(255, 226, 180, 0.1); border-radius: 1px; overflow: hidden; }
+  #tide-fill { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #2ea89d, var(--teal));
+    transition: width 0.3s linear, background 0.4s linear; }
+  #tide-fill.warm { background: linear-gradient(90deg, #d68a2c, var(--amber)); }
+  #tide-fill.hot { background: linear-gradient(90deg, #d94136, var(--red)); box-shadow: 0 0 12px rgba(255, 106, 92, 0.7); }
+
+  .hud-side { position: absolute; top: 152px; left: 24px; padding: 12px 16px; min-width: 232px; }
+  .big { font-family: var(--serif); font-size: 30px; color: var(--amber); margin-top: 6px; letter-spacing: 0.02em;
+    text-shadow: 0 0 18px rgba(255, 180, 77, 0.25); }
+
+  #toasts { position: absolute; left: 50%; bottom: 148px; transform: translateX(-50%); display: flex; flex-direction: column;
+    align-items: center; gap: 6px; width: min(620px, 86vw); }
+  .toast { padding: 8px 16px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase;
+    background: rgba(8, 10, 20, 0.78); border: 1px solid var(--line); color: var(--parchment);
+    animation: rise 0.25s ease both; }
+  .toast-shard { border-color: rgba(255, 180, 77, 0.55); color: var(--amber); }
+  .toast-danger { border-color: rgba(255, 106, 92, 0.6); color: #ffb3aa; }
+  .toast-deny { border-color: rgba(255, 255, 255, 0.2); color: var(--dim); }
+  @keyframes rise { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+
+  .hotbar { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); display: flex; gap: 2px; padding: 5px; }
+  .slot { position: relative; width: 92px; padding: 9px 10px 8px; display: grid; grid-template-columns: 18px 1fr; grid-template-rows: auto auto; gap: 2px 8px;
+    border: 1px solid transparent; transition: border-color 0.15s ease, background 0.15s ease; }
+  .slot.selected { border-color: rgba(255, 226, 180, 0.5); background: rgba(255, 226, 180, 0.06); }
+  .slot.empty { opacity: 0.42; }
+  .slot-key { grid-row: 1; font-size: 10px; color: var(--teal); opacity: 0.9; }
+  .slot-name { grid-row: 1; font-size: 11px; letter-spacing: 0.05em; color: var(--parchment); }
+  .slot-swatch { grid-row: 2; width: 15px; height: 15px; margin-top: 3px; border: 1px solid rgba(0, 0, 0, 0.3); }
+  .swatch-0 { background: linear-gradient(135deg, #6c8a4c, #4c3a2a); }
+  .swatch-1 { background: linear-gradient(135deg, #6a6286, #4a4560); }
+  .swatch-2 { background: linear-gradient(135deg, #78f6ff, #2f8c97); box-shadow: 0 0 10px rgba(94, 240, 224, 0.35); }
+  .slot-count { grid-row: 2; justify-self: end; font-size: 13px; color: var(--amber); }
+
+  #crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); opacity: 0.85; }
+  #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(243, 232, 210, 0.9); box-shadow: 0 0 4px rgba(0, 0, 0, 0.6); }
+  #crosshair::before { left: 50%; top: 2px; width: 1px; height: 14px; transform: translateX(-50%); }
+  #crosshair::after { top: 50%; left: 2px; height: 1px; width: 14px; transform: translateY(-50%); }
+  .help-line { position: absolute; right: 24px; bottom: 38px; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: rgba(184, 176, 160, 0.55); }
+
+  .screen { position: fixed; inset: 0; display: none; }
+  .screen.show { display: flex; }
+  .title-screen { align-items: stretch;
+    background: linear-gradient(90deg, rgba(5, 6, 14, 0.94) 0%, rgba(5, 6, 14, 0.76) 34%, rgba(5, 6, 14, 0.18) 62%, rgba(5, 6, 14, 0) 78%),
+      linear-gradient(0deg, rgba(5, 6, 14, 0.85) 0%, rgba(5, 6, 14, 0) 40%); }
+  .title-content { align-self: center; padding: 48px 0 48px clamp(28px, 6vw, 96px); width: min(620px, 92vw); }
+  .kicker { font-size: 11px; letter-spacing: 0.4em; text-transform: uppercase; color: var(--teal); margin-bottom: 22px; }
+  h1 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: clamp(58px, 8.6vw, 116px); line-height: 0.88;
+    letter-spacing: 0.035em; color: var(--parchment); text-shadow: 0 0 60px rgba(255, 180, 77, 0.12); }
+  h1 em { font-style: italic; color: var(--amber); }
+  .lede { margin: 26px 0 0; max-width: 430px; font-size: 15px; line-height: 1.75; color: #d6ccba; }
+  .rule-card { margin: 26px 0 0; padding: 14px 18px; border-left: 2px solid var(--amber); background: rgba(255, 180, 77, 0.06);
+    max-width: 440px; font-size: 12px; line-height: 1.7; color: #d9cfbd; }
+  .rule-card b { color: var(--amber); letter-spacing: 0.16em; text-transform: uppercase; font-size: 10px; display: block; margin-bottom: 4px; }
+  .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 26px; margin: 28px 0 30px; max-width: 440px; }
+  .control { display: flex; align-items: center; gap: 10px; font-size: 11px; letter-spacing: 0.06em; color: var(--dim); }
+  kbd { font-family: var(--mono); font-size: 10px; padding: 3px 7px; border: 1px solid var(--line); border-bottom-width: 2px;
+    border-radius: 2px; color: var(--parchment); background: rgba(255, 255, 255, 0.04); letter-spacing: 0.06em; white-space: nowrap; }
+  .cta { display: inline-block; padding: 14px 30px; border: 1px solid var(--amber-soft); color: var(--amber);
+    font-size: 11px; letter-spacing: 0.34em; text-transform: uppercase; background: rgba(255, 180, 77, 0.07);
+    animation: breathe 2.6s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { box-shadow: 0 0 0 rgba(255, 180, 77, 0); } 50% { box-shadow: 0 0 26px rgba(255, 180, 77, 0.22); } }
+  .footnote { margin-top: 18px; font-size: 10px; letter-spacing: 0.1em; color: rgba(184, 176, 160, 0.62); text-transform: uppercase; }
+
+  .end-screen, .pause-screen { align-items: center; justify-content: center; background: rgba(4, 6, 14, 0.66); }
+  .end-card { width: min(560px, 90vw); padding: 38px 40px 32px; background: linear-gradient(180deg, rgba(12, 14, 28, 0.94), rgba(8, 10, 20, 0.96));
+    border: 1px solid var(--line); text-align: center; }
+  .end-card h2 { margin: 12px 0 6px; font-family: var(--serif); font-weight: 400; font-size: clamp(38px, 5.2vw, 58px); line-height: 1; letter-spacing: 0.02em; }
+  .end-card .sub { font-size: 11px; letter-spacing: 0.28em; text-transform: uppercase; color: var(--dim); }
+  .end-card .flavour { margin: 18px auto 0; max-width: 400px; font-size: 12px; line-height: 1.75; color: #cfc6b4; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 26px 0; background: rgba(255, 226, 180, 0.12); }
+  .stats span { background: #0b0d19; padding: 12px 6px; font-size: 11px; letter-spacing: 0.04em; color: var(--parchment); }
+  .record { font-size: 10px; letter-spacing: 0.24em; text-transform: uppercase; color: var(--teal); margin-bottom: 20px; }
+  .won .end-card { border-color: rgba(255, 180, 77, 0.4); }
+  .won .eyebrow { color: var(--amber); }
+  .lost .end-card { border-color: rgba(255, 106, 92, 0.4); }
+  .lost .eyebrow { color: var(--red); }
+  .pause-card { padding: 30px 42px; text-align: center; }
+  .pause-card h2 { margin: 6px 0 10px; font-family: var(--serif); font-weight: 400; font-size: 34px; }
+  .pause-card p { margin: 0; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--dim); }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Hollowtide: a voxel isle floating on a rising sea"></canvas>
+<div id="danger"></div>
+
+<div id="hud" class="hidden">
+  <div class="hud-top">
+    <div class="panel stat">
+      <div class="eyebrow">Tide-shards</div>
+      <div class="pips" id="shards"></div>
+      <div class="stat-sub"><span id="shard-count">0</span> of 6 brought up</div>
+    </div>
+    <div class="panel stat right">
+      <div class="eyebrow">The sea is climbing</div>
+      <div class="meter"><span id="tide-fill"></span></div>
+      <div class="stat-sub" id="tide-text">—</div>
+    </div>
+  </div>
+  <div class="panel hud-side">
+    <div class="eyebrow">Buoyancy</div>
+    <div class="big" id="float-value">+0.0 m</div>
+    <div class="stat-sub">mine to rise &middot; build to sink</div>
+  </div>
+  <div id="toasts"></div>
+  <div id="crosshair"></div>
+  <div class="panel hotbar" id="hotbar"></div>
+  <div class="help-line">WASD walk &middot; space jump &middot; left dig &middot; right place &middot; 1&ndash;3 blocks &middot; esc pause</div>
+</div>
+
+<section id="screen-title" class="screen title-screen show">
+  <div class="title-content">
+    <div class="kicker">A voxel isle adrift on a climbing sea</div>
+    <h1>Hollow<em>tide</em></h1>
+    <p class="lede">Six tide-shards sleep in the rock. Dig them out before the glow swallows your isle.</p>
+    <div class="rule-card">
+      <b>The twist</b>
+      Every block you mine lightens the isle and floats it higher. Every block you place weighs it back down. Your pickaxe is the elevator &mdash; and the sea is climbing after you.
+    </div>
+    <div class="controls">
+      <div class="control"><kbd>WASD</kbd> walk the isle</div>
+      <div class="control"><kbd>SPACE</kbd> jump</div>
+      <div class="control"><kbd>LEFT CLICK</kbd> break a block</div>
+      <div class="control"><kbd>RIGHT CLICK</kbd> place a block</div>
+      <div class="control"><kbd>1 2 3</kbd> loam / basalt / coral</div>
+      <div class="control"><kbd>ESC</kbd> pause &middot; <kbd>R</kbd> restart</div>
+    </div>
+    <div class="cta" id="start-hint">Click to dig in</div>
+    <div class="footnote">Stay above the water. Bring up all six.</div>
+  </div>
+</section>
+
+<section id="screen-won" class="screen end-screen won">
+  <div class="end-card">
+    <div class="eyebrow">All six shards lifted</div>
+    <h2>The isle is free</h2>
+    <div class="sub">Risen clear of the tide</div>
+    <p class="flavour">The last shard comes up warm in your hands and the whole rock sighs upward. Below, the glow falls away like a tide going out.</p>
+    <div class="stats" id="win-stats"></div>
+    <div class="record" id="win-record"></div>
+    <div class="cta">Enter to dig a new isle</div>
+  </div>
+</section>
+
+<section id="screen-lost" class="screen end-screen lost">
+  <div class="end-card">
+    <div class="eyebrow">The glow reached your boots</div>
+    <h2>The tide took you</h2>
+    <div class="sub">Hollowtide claims another isle</div>
+    <p class="flavour">The sea is warm and bright and very patient. It only needed you to stop digging for a moment.</p>
+    <div class="stats" id="lose-stats"></div>
+    <div class="record">Enter to try again</div>
+    <div class="cta">Enter to rise again</div>
+  </div>
+</section>
+
+<section id="screen-paused" class="screen pause-screen">
+  <div class="panel pause-card">
+    <div class="eyebrow">Held</div>
+    <h2>Paused</h2>
+    <p>Click or press escape to keep digging</p>
+  </div>
+</section>
+
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
+
+[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]
