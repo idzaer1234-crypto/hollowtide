@@ -29,7 +29,26 @@ Open http://localhost:8080 in a browser.
 
 ## Controls and gameplay
 
-Use the on-screen controls and HUD in the browser. The game includes a title screen, sandbox exploration/building, and an ascension/fail-state flow with restart support.
+| Input | Action |
+| --- | --- |
+| `WASD` / arrow keys | walk the isle |
+| `Shift` | sprint |
+| `Space` | jump |
+| Left click | break the block under the crosshair |
+| Right click | place the selected block |
+| `1` `2` `3` / mouse wheel | loam / basalt / coral |
+| `Esc` | pause |
+| `R` | restart the run |
+| `Enter` | start, resume, or dig a new isle from a result screen |
+
+Six tide-shards sleep in the rock: dig all six out to win. Mining a block lightens the isle and
+floats it higher (a shard lifts it further), placing one weighs it back down, and the sea climbs
+the whole time — when it reaches your feet, the run is lost. The title, pause, win and loss
+screens are DOM overlays; the HUD shows the shard count, tide margin, buoyancy, toasts and the
+hotbar.
+
+A seed can be fixed with `?seed=9001`, and the screenshot scenes are staged with
+`?shot=start|play|build|lost|win` (add `&seed=N`).
 
 ## Build output
 
