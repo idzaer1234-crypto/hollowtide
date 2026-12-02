@@ -998,5 +998,206 @@ function gameBlockLines(tree: GameTree): string[] {
   const sum = (list: readonly GameFile[]): number => list.reduce((n, f) => n + f.bytes, 0);
   const lines = [
     '## Game',
+    '',
+    `Source files: ${source.length} (${sum(source)} bytes)`,
+    `Vendored files: ${vendored.length} (${sum(vendored)} bytes)`,
+  ];
+  if (vendored.length > 0) {
+    const listed = vendored.slice(0, VENDORED_LISTED).map((f) => `game/${f.path} (${f.bytes} bytes)`);
+    const more = vendored.length > VENDORED_LISTED ? `, and ${vendored.length - VENDORED_LISTED} more` : '';
+    lines.push(`  ${listed.join(', ')}${more}`);
+  }
+  const byExt = new Map<string, { n: number; bytes: number }>();
+  for (const f of assets) {
+    const ext = extensionOf(f.path);
+    const at = byExt.get(ext) ?? { n: 0, bytes: 0 };
+    at.n++;
+    at.bytes += f.bytes;
+    byExt.set(ext, at);
+  }
+  const extText = [...byExt]
+    .sort((a, b) => byCodeUnit(a[0], b[0]))
+    .map(([ext, at]) => `${ext} ${at.n} (${at.bytes} bytes)`)
+    .join(', ');
+  lines.push(`Assets: ${extText === '' ? 'none' : extText}`);
+  lines.push(`Totals: ${tree.count} files and directories (${tree.totalBytes} bytes)`);
+  return lines;
+}
 
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]
+/** A distinct source as the dossier shows it. */
+interface SourceCode {
+  norm: Uint8Array;
+  text: string;
+  fence: string;
+  /** The fenced block: the fence and its language, the text (a last LF added when it lacks one), the fence, a blank line. */
+  block: string;
+  blockBytes: number;
+  lines: number;
+}
+
+/**
+ * A source's section cut inside its text: its heading, its first k lines in its fence (closed), a line naming how
+ * many of its lines are not shown, then `tail(hidden)` (the cut line, given the source bytes this file leaves out),
+ * k the most lines (at least one, fewer than all) whose whole fits in `room` UTF-8 bytes; null when not one line
+ * fits. It cuts only after a line's LF, which is never inside a UTF-8 sequence nor a replacement character's bytes,
+ * so no character is split, and a line's shown bytes are those of its text.
+ */
+function sourceHead(heading: string, code: { norm: Uint8Array; text: string; fence: string }, language: string, room: number, tail: (hidden: number) => string): string | null {
+  const total = lineCount(code.norm);
+  const lines = code.text.split('\n');
+  const open = `${code.fence}${language}\n`;
+  const close = `${code.fence}\n\n`;
+  const note = (k: number): string => `[${total - k} of this file's ${total} lines not shown.]\n`;
+  const fixed = byteLength(heading) + byteLength(open) + byteLength(close);
+  let best = 0;
+  let shown = 0;
+  let raw = 0;
+  for (let k = 1; k < total; k++) {
+    shown += byteLength(lines[k - 1]!) + 1;
+    raw = code.norm.indexOf(0x0a, raw) + 1;
+    if (fixed + shown + byteLength(note(k)) + byteLength(tail(code.norm.length - raw)) <= room) best = k;
+  }
+  if (best === 0) return null;
+  let rawEnd = 0;
+  for (let k = 0; k < best; k++) rawEnd = code.norm.indexOf(0x0a, rawEnd) + 1;
+  const head = lines.slice(0, best).map((l) => `${l}\n`).join('');
+  return `${heading}${open}${head}${close}${note(best)}${tail(code.norm.length - rawEnd)}`;
+}
+
+/**
+ * The dossier (makefun/dossier/v1, contracts/dossier.ts) of an entry directory, as canonical JSON bytes:
+ * `dir/game/`'s sources and `dir/screenshots/`'s PNG and JPEG files (names starting with '.' skipped). `images` are
+ * the screenshots in name order, the first the cover; `text` is a "## Game" block (the source, vendored and asset
+ * counts and the totals) then "## Sources", index.html first, then the source JS files in importOrder's order,
+ * then the other source files by path, each under a
+ * header line naming its path, lines and bytes and then its text in a fence. The text holds at most
+ * `caps.text_max_bytes` UTF-8 bytes: every source that fits goes in whole, in that order; the first that does not
+ * goes in up to its last complete line that fits (its fence closed, then a line naming how many of its lines are not
+ * shown), or not at all when not one line fits; nothing follows it but a last line naming how many whole files and
+ * how many bytes of source were left out. Throws DossierError on a game tree it cannot read or one past a cap
+ * (readGameTree), a missing game/index.html, screenshots no dossier can hold, a text cap that cannot hold the Game
+ * block and the cut line, or a dossier past DOSSIER_MAX_BYTES.
+ */
+export function buildDossier(dir: string, caps: DossierCaps): Uint8Array {
+  const max = caps.text_max_bytes;
+  if (!Number.isSafeInteger(max) || max <= 0) throw new DossierError(`buildDossier: caps.text_max_bytes must be a positive integer, not ${String(max)}`, 'text_max_bytes');
+  // The binding screenshot caps, each with whose it is: the caller's when given and tighter, else the dossier's.
+  let maxImages = { n: DOSSIER_MAX_IMAGES, whose: 'a dossier holds' };
+  let maxImageBytes = { n: DOSSIER_MAX_BYTES, whose: 'a dossier holds' };
+  if (caps.screenshots !== undefined) {
+    const s = caps.screenshots as { max?: unknown; max_bytes?: unknown } | null;
+    if (typeof s !== 'object' || s === null) throw new DossierError('buildDossier: caps.screenshots must be an object {max, max_bytes}');
+    for (const k of ['max', 'max_bytes'] as const) {
+      const v = s[k];
+      if (typeof v !== 'number' || !Number.isSafeInteger(v) || v <= 0) throw new DossierError(`buildDossier: caps.screenshots.${k} must be a positive integer, not ${String(v)}`, `screenshots.${k}`);
+    }
+    if ((s.max as number) < maxImages.n) maxImages = { n: s.max as number, whose: 'caps.screenshots.max allows' };
+    if ((s.max_bytes as number) < maxImageBytes.n) maxImageBytes = { n: s.max_bytes as number, whose: 'caps.screenshots.max_bytes allows' };
+  }
+  const gameCaps: GameCaps = {};
+  for (const k of ['game_max_files', 'game_max_bytes', 'game_path_max_bytes'] as const) {
+    const v = caps[k] as unknown;
+    if (v === undefined) continue;
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw new DossierError(`buildDossier: caps.${k} must be a whole number, not ${String(v)}`, k);
+    gameCaps[k] = v;
+  }
+
+  const gameDir = join(dir, 'game');
+  const tree = readGameTree(gameDir, gameCaps);
+  const htmlBytes = readIndexHtml(gameDir, tree);
+  const html = htmlFacts(text(htmlBytes));
+
+  const sources = tree.files.filter((f) => f.cls === 'source').map((f) => ({ path: f.path, bytes: new Uint8Array(readFileSync(join(gameDir, f.path))) }));
+  const byPath = new Map(sources.map((s) => [s.path, s]));
+  const ordered = importOrder(sources, html).filter((p) => p !== INDEX_HTML);
+  const seen = new Set<string>([INDEX_HTML, ...ordered]);
+  const rest = sources.map((s) => s.path).filter((p) => !seen.has(p)).sort(byCodeUnit);
+  const order = [INDEX_HTML, ...ordered, ...rest];
+
+  const codes = new Map<string, SourceCode>();
+  const codeOf = (path: string): SourceCode | null => {
+    let code = codes.get(path);
+    if (code !== undefined) return code;
+    const file = byPath.get(path);
+    if (file === undefined) return null;
+    const t = text(file.bytes);
+    const fence = fenceFor(t);
+    const block = `${fence}${languageOf(path)}\n${t}${t.endsWith('\n') ? '' : '\n'}${fence}\n\n`;
+    code = { norm: file.bytes, text: t, fence, block, blockBytes: byteLength(block), lines: lineCount(file.bytes) };
+    codes.set(path, code);
+    return code;
+  };
+
+  const shotNames = (() => {
+    const shotsDir = join(dir, 'screenshots');
+    let shotDirStat;
+    try {
+      shotDirStat = lstatSync(shotsDir);
+    } catch {
+      throw new DossierError('buildDossier: no screenshots/ directory: an entry hands in 3 or 4 renders of its game, the first by name the cover');
+    }
+    if (!shotDirStat.isDirectory()) throw new DossierError('buildDossier: screenshots is not a directory: an entry hands in 3 or 4 renders of its game, the first by name the cover');
+    let names: string[];
+    try {
+      names = readdirSync(shotsDir, { withFileTypes: true })
+        .filter((e) => e.isFile() && !e.name.startsWith('.'))
+        .map((e) => e.name)
+        .sort(byCodeUnit);
+    } catch (err) {
+      throw new DossierError(`buildDossier: screenshots/ cannot be read (${(err as Error).message})`);
+    }
+    return names;
+  })();
+  if (shotNames.length === 0) throw new DossierError('buildDossier: screenshots/ holds no image: the first is the cover');
+  if (shotNames.length > maxImages.n) throw new DossierError(`buildDossier: screenshots/ holds ${shotNames.length} files, over the ${maxImages.n} ${maxImages.whose}`, 'screenshots.max');
+  const images = shotNames.map((name) => {
+    if (!IMAGE_NAME.test(name)) throw new DossierError(`buildDossier: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters, not starting with . or -`);
+    const size = lstatSync(join(dir, 'screenshots', name)).size;
+    if (size > maxImageBytes.n) throw new DossierError(`buildDossier: screenshots/${name} is ${size} bytes, over the ${maxImageBytes.n} ${maxImageBytes.whose}`, 'screenshots.max_bytes');
+    const bytes = new Uint8Array(readFileSync(join(dir, 'screenshots', name)));
+    if (bytes.length > maxImageBytes.n) throw new DossierError(`buildDossier: screenshots/${name} is ${bytes.length} bytes, over the ${maxImageBytes.n} ${maxImageBytes.whose}`, 'screenshots.max_bytes');
+    const media_type = opensWith(bytes, PNG_MAGIC) ? 'image/png' : opensWith(bytes, JPEG_MAGIC) ? 'image/jpeg' : null;
+    if (media_type === null) throw new DossierError(`buildDossier: screenshots/${name} is neither a PNG nor a JPEG`);
+    return { name, media_type, sha256: sha256Hex(bytes), base64: Buffer.from(bytes).toString('base64') };
+  });
+
+  const head = [...gameBlockLines(tree), '', '## Sources', '', ''].join('\n');
+  const sections = order.map((path) => {
+    const code = codeOf(path);
+    const lines = code === null ? 0 : code.lines;
+    const bytes = code === null ? 0 : code.norm.length;
+    const heading = `### game/${path} (${lines} ${lines === 1 ? 'line' : 'lines'}, ${bytes} bytes)\n\n`;
+    const shown = lines === 0 ? null : code;
+    return { heading, code: shown, size: byteLength(heading) + (shown === null ? 0 : shown.blockBytes), bytes };
+  });
+  // restBytes[k]: the source bytes of the files after section k.
+  const restBytes = new Array<number>(sections.length + 1).fill(0);
+  for (let k = sections.length - 1; k >= 0; k--) restBytes[k] = restBytes[k + 1]! + (k + 1 < sections.length ? sections[k + 1]!.bytes : 0);
+
+  const cutLine = (files: number, bytes: number): string => `[Cut at ${max} bytes: ${files} file${files === 1 ? '' : 's'} and ${bytes} bytes of source left out.]\n`;
+  let out = head;
+  let used = byteLength(head);
+  let kept = 0;
+  for (; kept < sections.length; kept++) {
+    const section = sections[kept]!;
+    const restCount = sections.length - kept - 1;
+    const tail = restCount === 0 ? 0 : byteLength(cutLine(restCount, restBytes[kept]!));
+    if (used + section.size + tail > max) break;
+    out += section.code === null ? section.heading : `${section.heading}${section.code.block}`;
+    used += section.size;
+  }
+  if (kept < sections.length) {
+    // The first source that does not fit whole: its head, up to its last complete line that fits, then nothing more.
+    const first = sections[kept]!;
+    const restCount = sections.length - kept - 1;
+    const after = restBytes[kept]!;
+    const part = first.code === null ? null : sourceHead(first.heading, first.code, languageOf(order[kept]!), max - used, (hidden) => cutLine(restCount, after + hidden));
+    out += part ?? cutLine(restCount + 1, after + first.bytes);
+  }
+  if (byteLength(out) > max) throw new DossierError(`buildDossier: caps.text_max_bytes ${max} cannot hold even the Game block and the cut line`, 'text_max_bytes');
+
+  const doc = { schema: DOSSIER_SCHEMA, cover: 0, text: out.replace(/\n+$/, '\n'), images };
+  const bytes = Buffer.from(canonicalJson(doc), 'utf8');
+  if (bytes.length > DOSSIER_MAX_BYTES) throw new DossierError(`buildDossier: the dossier is ${bytes.length} bytes, over the ${DOSSIER_MAX_BYTES} one holds`);
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length);
+}

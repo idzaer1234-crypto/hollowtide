@@ -176,5 +176,3 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
 }
-
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]

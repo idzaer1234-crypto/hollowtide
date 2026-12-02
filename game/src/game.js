@@ -65,6 +65,7 @@ export function createGame(seed) {
     stats: { time: 0, shards: 0, mined: 0, placed: 0, lift: 0 },
     audio: null,
     hintShown: false,
+    lastDangerToast: -Infinity,
   };
 
   function sfx(name) {
@@ -98,6 +99,7 @@ export function createGame(seed) {
     game.toasts = [];
     game.danger = 0;
     game.hintShown = false;
+    game.lastDangerToast = -Infinity;
     game.mode = startPlaying ? MODE_PLAY : MODE_TITLE;
     game.target = null;
     game.stats = { time: 0, shards: 0, mined: 0, placed: 0, lift: 0 };
@@ -204,8 +206,11 @@ export function createGame(seed) {
       game.hintShown = true;
       toast('Every block you break lifts the isle. Build, and it sinks.', 'info', 5.5);
     }
-    if (margin < 5.5 && margin > 0) {
-      if (Math.floor(game.time * 2) % 8 === 0) toast('The tide is almost at your feet — dig!', 'danger', 2.2);
+    if (margin < 5.5 && margin > 0 && game.time - game.lastDangerToast > 4) {
+      // One warning every four seconds: the old parity test fired on every step for half a second,
+      // pushing the other toasts out and keeping the warning on screen for good.
+      game.lastDangerToast = game.time;
+      toast('The tide is almost at your feet — dig!', 'danger', 2.2);
     }
     if (margin <= 0.05) {
       game.mode = MODE_LOST;
@@ -226,5 +231,3 @@ export function createGame(seed) {
 
   return game;
 }
-
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]

@@ -112,8 +112,14 @@ export function updatePlayer(player, world, dt, controls) {
 
   player.walkTime += Math.hypot(player.vel[0], player.vel[2]) * dt;
   if (player.pos[1] < -4) {
-    player.pos[1] = world.height;
-    player.vel[1] = 0;
+    // Back to the isle's own spawn point. world.height is one past the top cell, so respawning there
+    // dropped the player from above the whole island; the spawn point lands on solid ground.
+    const spawn = world.spawnPoint();
+    player.pos[0] = spawn.x;
+    player.pos[1] = spawn.y + 0.02;
+    player.pos[2] = spawn.z;
+    player.vel = [0, 0, 0];
+    player.onGround = false;
   }
 }
 
@@ -171,5 +177,3 @@ export function blocksPlayer(player, x, y, z) {
 }
 
 export { AIR_CONTROL };
-
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]

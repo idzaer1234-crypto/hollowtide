@@ -81,7 +81,8 @@
   #crosshair::before, #crosshair::after { content: ""; position: absolute; background: rgba(243, 232, 210, 0.9); box-shadow: 0 0 4px rgba(0, 0, 0, 0.6); }
   #crosshair::before { left: 50%; top: 2px; width: 1px; height: 14px; transform: translateX(-50%); }
   #crosshair::after { top: 50%; left: 2px; height: 1px; width: 14px; transform: translateY(-50%); }
-  .help-line { position: absolute; right: 24px; bottom: 38px; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+  .help-line { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); max-width: min(92vw, 720px);
+    text-align: center; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
     color: rgba(184, 176, 160, 0.55); }
 
   .screen { position: fixed; inset: 0; display: none; }
@@ -211,5 +212,3 @@
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
-
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]

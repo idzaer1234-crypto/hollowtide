@@ -52,10 +52,12 @@ void main() {
   float height = clamp((vWorld.y + 4.0) / 36.0, 0.12, 1.0);
   vec3 col = tex * vShade * (0.3 + 0.78 * height);
   float pulse = 0.72 + 0.28 * sin(uTime * 2.1 + vWorld.x * 0.8 + vWorld.z * 0.6 + vWorld.y * 0.4);
+  // Mix the emissive colour in instead of adding it: an additive term clipped to white turned a
+  // glowcoral block seen up close into a flat cyan rectangle, its texture gone.
   if (vGlow > 1.5) {
-    col = mix(col, uCoralGlow, 0.5) + uCoralGlow * 0.6 * pulse;
+    col = mix(col, uCoralGlow * (0.72 + 0.2 * pulse), 0.5);
   } else if (vGlow > 0.5) {
-    col = mix(col, uShardGlow, 0.45) + uShardGlow * 0.75 * pulse;
+    col = mix(col, uShardGlow * (0.8 + 0.25 * pulse), 0.45);
   }
   float under = smoothstep(uCam.y + 2.0, uCam.y - 10.0, vWorld.y);
   col *= 1.0 - under * 0.18;
@@ -321,6 +323,8 @@ export function createRenderer(canvas) {
   const gl = canvas.getContext('webgl', { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' });
   if (!gl) throw new Error('WebGL is not available');
   const uintIndex = gl.getExtension('OES_element_index_uint');
+  // The draw type must match the index array: Uint16Array data needs UNSIGNED_SHORT, not UNSIGNED_INT.
+  const indexType = uintIndex ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
 
   const terrain = program(gl, TERRAIN_VERT, TERRAIN_FRAG);
   const sky = program(gl, SKY_VERT, SKY_FRAG);
@@ -355,7 +359,12 @@ export function createRenderer(canvas) {
   }
 
   function uploadChunk(cx, cz, mesh) {
-    if (!uintIndex) mesh = { ...mesh, indices: Uint16Array.from(mesh.indices) };
+    if (!uintIndex) {
+      let maxIndex = 0;
+      for (let i = 0; i < mesh.indices.length; i += 1) if (mesh.indices[i] > maxIndex) maxIndex = mesh.indices[i];
+      if (maxIndex > 65535) throw new Error(`chunk ${cx},${cz}: ${maxIndex + 1} vertices need OES_element_index_uint`);
+      mesh = { ...mesh, indices: Uint16Array.from(mesh.indices) };
+    }
     const key = `${cx},${cz}`;
     let entry = chunks.get(key);
     if (!entry) {
@@ -363,6 +372,7 @@ export function createRenderer(canvas) {
       chunks.set(key, entry);
     }
     entry.mesh = mesh;
+    entry.indexType = indexType;
     if (entry.count === undefined || entry.buffers.pos === null) {
       entry.buffers.pos = makeBuffer(mesh.positions);
       entry.buffers.uv = makeBuffer(mesh.uvs);
@@ -408,7 +418,9 @@ export function createRenderer(canvas) {
     }
   }
   const waterPosBuffer = makeBuffer(new Float32Array(waterVerts));
-  const waterIndexBuffer = makeBuffer(new Uint32Array(waterIdx), gl.ELEMENT_ARRAY_BUFFER);
+  // 3,136 water vertices fit a Uint16 index, so the fallback path needs no 32-bit buffer.
+  const waterIndexArray = uintIndex ? new Uint32Array(waterIdx) : Uint16Array.from(waterIdx);
+  const waterIndexBuffer = makeBuffer(waterIndexArray, gl.ELEMENT_ARRAY_BUFFER);
 
   // Embers drifting up around the island.
   const emberCount = 320;
@@ -551,7 +563,7 @@ export function createRenderer(canvas) {
       gl.enableVertexAttribArray(aGlow);
       gl.vertexAttribPointer(aGlow, 1, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, entry.buffers.index);
-      gl.drawElements(gl.TRIANGLES, entry.count, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, entry.count, entry.indexType, 0);
     }
 
     // Block outline under the crosshair
@@ -586,7 +598,7 @@ export function createRenderer(canvas) {
     gl.enableVertexAttribArray(wPos);
     gl.vertexAttribPointer(wPos, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, waterIndexBuffer);
-    gl.drawElements(gl.TRIANGLES, waterIdx.length, gl.UNSIGNED_INT, 0);
+    gl.drawElements(gl.TRIANGLES, waterIdx.length, indexType, 0);
     gl.depthMask(true);
 
     // Glow sprites for shards and coral
@@ -651,5 +663,3 @@ export function createRenderer(canvas) {
     getEye: () => Array.from(eye),
   };
 }
-
-[executed on device: localhost (f7b66533-5ca1-446b-85d6-162bf7b58293)]
